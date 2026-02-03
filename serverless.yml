@@ -1,0 +1,208 @@
+service: ai-learning-platform
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  memorySize: 512
+  timeout: 30
+  environment:
+    STAGE: ${self:provider.stage}
+    DYNAMODB_TABLE: ${self:service}-${self:provider.stage}
+    S3_BUCKET: ${self:service}-storage-${self:provider.stage}
+    JWT_SECRET: ${env:JWT_SECRET, 'your-jwt-secret-here'}
+  
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - dynamodb:Query
+            - dynamodb:Scan
+            - dynamodb:GetItem
+            - dynamodb:PutItem
+            - dynamodb:UpdateItem
+            - dynamodb:DeleteItem
+          Resource: "arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.DYNAMODB_TABLE}*"
+        - Effect: Allow
+          Action:
+            - s3:GetObject
+            - s3:PutObject
+            - s3:DeleteObject
+          Resource: "arn:aws:s3:::${self:provider.environment.S3_BUCKET}/*"
+        - Effect: Allow
+          Action:
+            - bedrock:InvokeModel
+          Resource: "*"
+        - Effect: Allow
+          Action:
+            - comprehend:DetectSentiment
+            - comprehend:DetectEntities
+            - comprehend:DetectKeyPhrases
+          Resource: "*"
+
+functions:
+  # AI Tutor Service
+  aiTutor:
+    handler: src/handlers/aiTutor.handler
+    events:
+      - http:
+          path: /api/tutor/explain
+          method: post
+          cors: true
+      - http:
+          path: /api/tutor/generate-examples
+          method: post
+          cors: true
+
+  # Code Explainer Service
+  codeExplainer:
+    handler: src/handlers/codeExplainer.handler
+    events:
+      - http:
+          path: /api/code/explain
+          method: post
+          cors: true
+      - http:
+          path: /api/code/analyze
+          method: post
+          cors: true
+
+  # Learning Path Service
+  learningPath:
+    handler: src/handlers/learningPath.handler
+    events:
+      - http:
+          path: /api/learning/path
+          method: get
+          cors: true
+      - http:
+          path: /api/learning/progress
+          method: post
+          cors: true
+
+  # User Management
+  userManagement:
+    handler: src/handlers/userManagement.handler
+    events:
+      - http:
+          path: /api/auth/register
+          method: post
+          cors: true
+      - http:
+          path: /api/auth/login
+          method: post
+          cors: true
+      - http:
+          path: /api/user/profile
+          method: get
+          cors: true
+
+  # Developer Productivity Tools
+  devTools:
+    handler: src/handlers/devTools.handler
+    events:
+      - http:
+          path: /api/dev/review-code
+          method: post
+          cors: true
+      - http:
+          path: /api/dev/generate-docs
+          method: post
+          cors: true
+      - http:
+          path: /api/dev/debug-assist
+          method: post
+          cors: true
+
+resources:
+  Resources:
+    # DynamoDB Tables
+    UsersTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.DYNAMODB_TABLE}-users
+        AttributeDefinitions:
+          - AttributeName: userId
+            AttributeType: S
+          - AttributeName: email
+            AttributeType: S
+        KeySchema:
+          - AttributeName: userId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: EmailIndex
+            KeySchema:
+              - AttributeName: email
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+            BillingMode: PAY_PER_REQUEST
+        BillingMode: PAY_PER_REQUEST
+
+    LearningProgressTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.DYNAMODB_TABLE}-learning-progress
+        AttributeDefinitions:
+          - AttributeName: userId
+            AttributeType: S
+          - AttributeName: topicId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: userId
+            KeyType: HASH
+          - AttributeName: topicId
+            KeyType: RANGE
+        BillingMode: PAY_PER_REQUEST
+
+    CodeAnalysisTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.DYNAMODB_TABLE}-code-analysis
+        AttributeDefinitions:
+          - AttributeName: analysisId
+            AttributeType: S
+          - AttributeName: userId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: analysisId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: UserIndex
+            KeySchema:
+              - AttributeName: userId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+            BillingMode: PAY_PER_REQUEST
+        BillingMode: PAY_PER_REQUEST
+
+    # S3 Bucket for file storage
+    StorageBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: ${self:provider.environment.S3_BUCKET}
+        CorsConfiguration:
+          CorsRules:
+            - AllowedHeaders:
+                - "*"
+              AllowedMethods:
+                - GET
+                - PUT
+                - POST
+                - DELETE
+              AllowedOrigins:
+                - "*"
+              MaxAge: 3000
+
+plugins:
+  - serverless-webpack
+
+custom:
+  webpack:
+    webpackConfig: ./webpack.config.js
+    includeModules: true
